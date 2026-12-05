@@ -1,45 +1,57 @@
 import {VideoRTC} from './video-rtc.js';
 
-/**
- * This is example, how you can extend VideoRTC player for your app.
- * Also you can check this example: https://github.com/AlexxIT/WebRTC
- */
 class VideoStream extends VideoRTC {
     set divMode(value) {
-        this.querySelector('.mode').innerText = value;
-        this.querySelector('.status').innerText = '';
+        const el = this.querySelector('.mode');
+        if (el) el.innerText = value;
+        const st = this.querySelector('.status');
+        if (st) st.innerText = '';
     }
 
     set divError(value) {
-        const state = this.querySelector('.mode').innerText;
-        if (state !== 'loading') return;
-        this.querySelector('.mode').innerText = 'error';
-        this.querySelector('.status').innerText = value;
+        const modeEl = this.querySelector('.mode');
+        if (!modeEl || modeEl.innerText !== 'loading') return;
+        modeEl.innerText = 'error';
+        const st = this.querySelector('.status');
+        if (st) st.innerText = value;
     }
 
-    /**
-     * Custom GUI
-     */
     oninit() {
-        console.debug('stream.oninit');
         super.oninit();
 
         this.innerHTML = `
         <style>
-        video-stream {
-            position: relative;
-        }
-        .info {
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            padding: 12px;
-            color: white;
-            display: flex;
-            justify-content: space-between;
-            pointer-events: none;
-        }
+            /* :host hanya berlaku di Shadow DOM; komponen ini memakai light DOM */
+            video-stream {
+                display: block;
+                position: relative;
+                width: 100%;
+                height: 100%;
+                background: #000;
+            }
+            .info {
+                position: absolute;
+                top: 0;
+                left: 0;
+                right: 0;
+                padding: 12px;
+                color: white;
+                display: flex;
+                justify-content: space-between;
+                pointer-events: none;
+                z-index: 2;
+                font-family: monospace;
+                font-size: 13px;
+                text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+            }
+            video {
+                position: absolute;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                object-fit: contain;   /* jaga proporsi, tidak meregangkan */
+                background: #000;
+            }
         </style>
         <div class="info">
             <div class="status"></div>
@@ -48,27 +60,29 @@ class VideoStream extends VideoRTC {
         `;
 
         const info = this.querySelector('.info');
-        this.insertBefore(this.video, info);
+        if (info && this.video) this.insertBefore(this.video, info);
+
+        // Pastikan video internal muted agar autoplay berhasil
+        if (this.video) {
+            this.video.muted = true;
+            this.video.setAttribute('muted', '');
+        }
     }
 
     onconnect() {
-        console.debug('stream.onconnect');
         const result = super.onconnect();
         if (result) this.divMode = 'loading';
         return result;
     }
 
     ondisconnect() {
-        console.debug('stream.ondisconnect');
         super.ondisconnect();
     }
 
     onopen() {
-        console.debug('stream.onopen');
         const result = super.onopen();
 
         this.onmessage['stream'] = msg => {
-            console.debug('stream.onmessge', msg);
             switch (msg.type) {
                 case 'error':
                     this.divError = msg.value;
@@ -86,14 +100,11 @@ class VideoStream extends VideoRTC {
     }
 
     onclose() {
-        console.debug('stream.onclose');
         return super.onclose();
     }
 
     onpcvideo(ev) {
-        console.debug('stream.onpcvideo');
         super.onpcvideo(ev);
-
         if (this.pcState !== WebSocket.CLOSED) {
             this.divMode = 'RTC';
         }
