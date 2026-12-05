@@ -208,25 +208,66 @@
       const mp = window.mpegts;
       if (!mp.getFeatureList().mseLivePlayback) { showError('Browser ini tidak mendukung pemutaran FLV live (MSE).'); return; }
 
-      let player = null, retry = null;
-      const create = () => {
-        if (player) { try { player.destroy(); } catch {} player = null; }
-        player = mp.createPlayer(
+      // Wadah agar video baru bisa disiapkan DI BELAKANG video lama (tanpa layar hitam)
+      const holder = document.createElement('div');
+      holder.style.cssText = 'position:relative;width:100%;height:100%;background:#000;';
+      v.replaceWith(holder);
+      const vcss = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;';
+      v.style.cssText = vcss;
+      holder.appendChild(v);
+
+      const makeVideo = () => {
+        const el = document.createElement('video');
+        el.muted = true; el.setAttribute('muted', ''); el.autoplay = true;
+        el.playsInline = true; el.setAttribute('playsinline', ''); el.controls = true;
+        el.style.cssText = vcss;
+        return el;
+      };
+
+      let cur = null, retry = null, errCount = 0;
+      const create = (videoEl) => {
+        retry = null;
+        const el = videoEl || makeVideo();
+        if (!el.parentNode) { el.style.visibility = 'hidden'; holder.appendChild(el); }
+        const player = mp.createPlayer(
           { type: 'flv', isLive: true, url },
           { enableWorker: true, enableStashBuffer: false, stashInitialSize: 128,
-            liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 3, liveBufferLatencyMinRemain: 0.5,
-            autoCleanupSourceBuffer: true }
+            // PENTING: jangan "lompat" ke ujung live (seek) -> itu yang bikin kedip hitam.
+            // Kejar live dengan mempercepat sedikit (playbackRate) saja.
+            liveBufferLatencyChasing: false,
+            liveSync: true, liveSyncMaxLatency: 4, liveSyncTargetLatency: 1.5, liveSyncPlaybackRate: 1.1,
+            autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 30, autoCleanupMinBackwardDuration: 15 }
         );
-        player.attachMediaElement(v);
+        const entry = { player, el };
+        player.attachMediaElement(el);
+        el.addEventListener('playing', () => {
+          errCount = 0;
+          document.getElementById('status').style.display = 'none';
+          el.style.visibility = 'visible';
+          // video baru sudah tampil -> baru buang player lama (tidak ada frame hitam)
+          if (cur && cur !== entry) {
+            try { cur.player.destroy(); } catch {}
+            cur.el.remove();
+          }
+          cur = entry;
+        }, { once: true });
         player.on(mp.Events.ERROR, (type, detail, info) => {
           console.warn('[flv]', type, detail, info);
-          status('FLV error (' + detail + '), menyambung ulang dalam 5 detik...');
-          clearTimeout(retry); retry = setTimeout(create, 5000);
+          errCount++;
+          const st = document.getElementById('status');
+          st.style.display = 'block';
+          st.textContent = 'FLV error (' + type + ' / ' + detail + '), menyambung ulang...';
+          if (!retry) retry = setTimeout(() => {
+            // buang player yang error jika bukan yang sedang tampil
+            if (entry !== cur) { try { player.destroy(); } catch {} el.remove(); }
+            create();
+          }, Math.min(15000, 2000 * errCount));
         });
         player.load();
         const p = player.play(); if (p && p.catch) p.catch(() => status('Autoplay diblokir, klik play manual'));
+        if (!cur) cur = entry;
       };
-      create();
+      create(v);
     }
 
     // Tag FLV mentah tanpa header (tipe 8=audio, 9=video, 18=script; stream id 3 byte = 0)
