@@ -24,7 +24,7 @@
 <script type="module">
 (async () => {
   const status = m => { const s=document.getElementById('status'); s.textContent=m; console.log('[player]',m); };
-  const showError = m => { const e=document.getElementById('error'); e.textContent=m; e.style.display='block'; console.error('[player]',m); };
+  const showError = m => { const e=document.getElementById('error'); m=String(m); if (m.length>400) m=m.slice(0,400)+'…'; e.textContent=m; e.style.display='block'; console.error('[player]',m); };
 
   status('Memuat ./js/video-stream.js ...');
   try {
@@ -198,18 +198,59 @@
       });
     }
 
+    // FLV lewat WebSocket (node-media-server / flv.js) -> diputar dengan mpegts.js
+    async function startFLV() {
+      stopped = true; try { ws.close(); } catch {}
+      status('Format FLV, memuat decoder mpegts.js...');
+      try {
+        if (!window.mpegts) await loadScript('https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.js');
+      } catch (e) { showError('Decoder mpegts.js gagal dimuat dari CDN.'); return; }
+      const mp = window.mpegts;
+      if (!mp.getFeatureList().mseLivePlayback) { showError('Browser ini tidak mendukung pemutaran FLV live (MSE).'); return; }
+
+      let player = null, retry = null;
+      const create = () => {
+        if (player) { try { player.destroy(); } catch {} player = null; }
+        player = mp.createPlayer(
+          { type: 'flv', isLive: true, url },
+          { enableWorker: true, enableStashBuffer: false, stashInitialSize: 128,
+            liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 3, liveBufferLatencyMinRemain: 0.5,
+            autoCleanupSourceBuffer: true }
+        );
+        player.attachMediaElement(v);
+        player.on(mp.Events.ERROR, (type, detail, info) => {
+          console.warn('[flv]', type, detail, info);
+          status('FLV error (' + detail + '), menyambung ulang dalam 5 detik...');
+          clearTimeout(retry); retry = setTimeout(create, 5000);
+        });
+        player.load();
+        const p = player.play(); if (p && p.catch) p.catch(() => status('Autoplay diblokir, klik play manual'));
+      };
+      create();
+    }
+
+    // Tag FLV mentah tanpa header (tipe 8=audio, 9=video, 18=script; stream id 3 byte = 0)
+    const looksLikeFlvTag = u8 => u8.length >= 11 && [8, 9, 18].includes(u8[0]) &&
+                                  u8[8] === 0 && u8[9] === 0 && u8[10] === 0;
+
     function onBinary(u8) {
       gotData = true;
       if (!kind) {
         const box = ascii(u8, 4);
-        if (u8[0] === 0x47 && (u8.length < 189 || u8[188] === 0x47)) {
+        if (u8[0] === 0x46 && u8[1] === 0x4c && u8[2] === 0x56) {   // "FLV"
+          kind = 'flv'; startFLV(); return;
+        } else if (u8[0] === 0x47 && (u8.length < 189 || u8[188] === 0x47)) {
           kind = 'ts'; startJSMpeg(); return;
-        } else if (u8[0] === 9) {                       // deepch RTSPtoWSMP4f: [9] + "avc1.xxxx,mp4a.40.2"
+        } else if (['ftyp', 'styp', 'moov', 'moof'].includes(box)) {
+          kind = 'mse'; setupMSE(codecsFromInit(u8));
+        } else if (u8[0] === 9 && u8.length < 100 &&
+                   /^[a-z0-9.,\s]+$/i.test(new TextDecoder().decode(u8.slice(1)))) {
+          // deepch RTSPtoWSMP4f: [9] + "avc1.xxxx,mp4a.40.2" (dicek ketat: harus teks codec)
           kind = 'mse';
           setupMSE(new TextDecoder().decode(u8.slice(1)).split(',').map(s => s.trim()).filter(Boolean));
           return;
-        } else if (['ftyp', 'styp', 'moov', 'moof'].includes(box)) {
-          kind = 'mse'; setupMSE(codecsFromInit(u8));
+        } else if (looksLikeFlvTag(u8)) {
+          kind = 'flv'; startFLV(); return;
         } else {
           showError('Format data dari server tidak dikenali. 16 byte pertama: ' + hex(u8));
           return;
