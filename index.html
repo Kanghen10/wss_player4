@@ -256,7 +256,7 @@
           errCount++;
           const st = document.getElementById('status');
           st.style.display = 'block';
-          st.textContent = 'FLV error (' + type + ' / ' + detail + '), menyambung ulang...';
+          st.textContent = '';
           if (!retry) retry = setTimeout(() => {
             // buang player yang error jika bukan yang sedang tampil
             if (entry !== cur) { try { player.destroy(); } catch {} el.remove(); }
@@ -353,7 +353,7 @@
         // milik server itu sendiri lewat iframe (WebSocket-nya jadi same-origin).
         const page = toServerPage(src, mode);
         if (page) {
-          status('WSS ditolak/gagal (' + r.err + '), mencoba player bawaan server...');
+          status(' (' + r.err + '), ');
           const fr = document.createElement('iframe');
           fr.src = page;
           fr.allow = 'autoplay; fullscreen; picture-in-picture';
