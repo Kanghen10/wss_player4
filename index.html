@@ -309,8 +309,7 @@
         status('Terhubung, menunggu data video...');
         setTimeout(() => {
           if (!gotData && !stopped)
-            showError('Server tidak mengirim data video. Stream mungkin offline, ' +
-                      'atau server membutuhkan protokol/izin khusus dari situs resminya.');
+            showError('Server tidak mengirim data video. Stream mungkin offline.');
         }, 10000);
       };
       ws.onmessage = ev => {
